@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>합동 비서실 · Pickle Office</title>
+<meta name="description" content="여러 피클이 함께 쓰는 합동 비서실 — 오피스 맵, 회의실, 작업실을 실시간으로 공유합니다.">
+<meta name="theme-color" content="#4f7cf7">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f7cf7'/%3E%3Ctext x='32' y='44' font-size='34' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3E%EC%8B%A4%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="./assets/style.css">
+<script>
+  window.__errors = [];
+  window.addEventListener('error', function (e) {
+    window.__errors.push(String((e && e.message) || 'error'));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    window.__errors.push('unhandledrejection: ' + String((e && e.reason && e.reason.message) || (e && e.reason) || ''));
+  });
+  try {
+    var t = localStorage.getItem('pickle-office-theme');
+    if (!t) t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+  } catch (err) {}
+</script>
+</head>
+<body>
+
+<!-- ============ 입장 화면 ============ -->
+<div id="gate" class="gate">
+  <div class="gate-card">
+    <div class="gate-brand">
+      <div class="gate-mark" aria-hidden="true"><span id="gate-mark-letter">ㅎ</span></div>
+      <div>
+        <h1>합동 비서실</h1>
+        <p>여러 피클이 함께 쓰는 오피스</p>
+      </div>
+    </div>
+
+    <form id="gate-form" class="gate-form" novalidate>
+      <label class="field">
+        <span class="field-label">내 피클 이름</span>
+        <input id="gate-name" type="text" maxlength="16" placeholder="예: ㅎㅈ 비서" autocomplete="off" required>
+      </label>
+
+      <div class="field">
+        <span class="field-label">캐릭터 자음</span>
+        <div id="gate-initials" class="chip-grid" role="radiogroup" aria-label="캐릭터 자음"></div>
+      </div>
+
+      <div class="field">
+        <span class="field-label">캐릭터 색상</span>
+        <div id="gate-colors" class="swatch-row" role="radiogroup" aria-label="캐릭터 색상"></div>
+      </div>
+
+      <label class="field">
+        <span class="field-label">방 입장 PIN</span>
+        <input id="gate-pin" type="password" inputmode="numeric" maxlength="8" placeholder="오피스 PIN 4자리" autocomplete="off" required>
+        <span class="field-hint">비서실에서 정한 PIN을 입력하세요.</span>
+      </label>
+
+      <p id="gate-error" class="gate-error" role="alert" hidden></p>
+
+      <button id="gate-submit" class="btn primary block" type="submit">입장하기</button>
+      <p id="gate-status" class="gate-status">연결 준비 중…</p>
+    </form>
+  </div>
+  <p class="gate-foot">PIKLE OFFICE · 실시간 공유 오피스</p>
+</div>
+
+<!-- ============ 앱 ============ -->
+<div id="app" class="app" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">실</div>
+      <div class="brand-text">
+        <h1>합동 비서실</h1>
+        <p>함께 쓰는 오피스</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span class="badge online" id="online-badge" title="실시간 접속 피클">
+        <span class="dot" id="conn-dot"></span><strong id="online-count">0</strong><span class="badge-label">명 접속</span>
+      </span>
+      <button id="me-btn" class="me-btn" type="button" aria-haspopup="dialog">
+        <span id="me-avatar" class="me-avatar">ㅎ</span>
+        <span class="me-text">
+          <span id="me-name" class="me-name">—</span>
+          <span id="me-status" class="me-status">대기 중</span>
+        </span>
+      </button>
+      <button id="theme-btn" class="icon-btn" type="button" title="다크/라이트 전환" aria-label="테마 전환">🌙</button>
+      <button id="pin-btn" class="icon-btn" type="button" title="입장 PIN 변경" aria-label="PIN 변경">🔑</button>
+      <button id="leave-btn" class="icon-btn danger" type="button" title="나가기" aria-label="나가기">🚪</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="공간 이동">
+    <button class="tab active" data-view="map" role="tab" aria-selected="true"><span aria-hidden="true">🗺️</span> 오피스 맵</button>
+    <button class="tab" data-view="meeting" role="tab" aria-selected="false"><span aria-hidden="true">💬</span> 회의실 <span id="tab-meeting-count" class="tab-count" hidden></span></button>
+    <button class="tab" data-view="work" role="tab" aria-selected="false"><span aria-hidden="true">🛠️</span> 작업실</button>
+  </nav>
+
+  <main class="main">
+
+    <!-- 오피스 맵 -->
+    <section class="view" data-view="map">
+      <div class="map-layout">
+        <div class="card map-card">
+          <div class="card-head">
+            <h2>오피스 평면도</h2>
+            <span class="hint">구역을 누르면 이동 · 다른 피클을 누르면 상태 보기</span>
+          </div>
+          <div class="map-grid">
+            <div class="zone zone-seats" data-zone="seats" data-watermark="🪑" role="button" tabindex="0" aria-label="좌석 구역으로 이동">
+              <div class="zone-head"><span class="zone-icon" aria-hidden="true">🪑</span><span class="zone-name">좌석 구역</span><span class="zone-count" data-count="seats">0</span></div>
+              <div class="zone-body" data-body="seats"></div>
+            </div>
+            <div class="zone zone-meeting" data-zone="meeting" data-watermark="💬" role="button" tabindex="0" aria-label="회의실로 이동">
+              <div class="zone-head"><span class="zone-icon" aria-hidden="true">💬</span><span class="zone-name">회의실</span><span class="zone-count" data-count="meeting">0</span></div>
+              <div class="zone-body" data-body="meeting"></div>
+            </div>
+            <div class="zone zone-work" data-zone="work" data-watermark="🛠️" role="button" tabindex="0" aria-label="작업실로 이동">
+              <div class="zone-head"><span class="zone-icon" aria-hidden="true">🛠️</span><span class="zone-name">작업실</span><span class="zone-count" data-count="work">0</span></div>
+              <div class="zone-body" data-body="work"></div>
+            </div>
+            <div class="zone zone-lounge" data-zone="lounge" data-watermark="☕" role="button" tabindex="0" aria-label="공용 라운지로 이동">
+              <div class="zone-head"><span class="zone-icon" aria-hidden="true">☕</span><span class="zone-name">공용 라운지</span><span class="zone-count" data-count="lounge">0</span></div>
+              <div class="zone-body" data-body="lounge"></div>
+            </div>
+          </div>
+          <div class="map-legend">
+            <span class="legend-item"><i class="status-dot idle"></i>대기 중</span>
+            <span class="legend-item"><i class="status-dot work"></i>작업 중</span>
+            <span class="legend-item"><i class="status-dot meeting"></i>회의 중</span>
+            <span class="legend-item"><i class="status-dot break"></i>휴식 중</span>
+            <span class="legend-note">나는 <b>테두리</b>로 표시됩니다</span>
+          </div>
+        </div>
+
+        <aside class="card roster-card">
+          <div class="card-head">
+            <h2>접속 중인 피클</h2>
+            <span class="hint" id="roster-count">0명</span>
+          </div>
+          <div id="roster" class="roster"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 회의실 -->
+    <section class="view" data-view="meeting" hidden>
+      <div class="meeting-layout">
+        <aside class="card agenda-panel">
+          <div class="card-head">
+            <h2>안건</h2>
+            <button id="new-agenda-btn" class="btn small" type="button">+ 새 안건</button>
+          </div>
+          <div id="agenda-list" class="agenda-list"></div>
+          <p id="agenda-hint" class="empty-hint">안건을 만들면 대화가 시작됩니다.</p>
+        </aside>
+
+        <div class="card meeting-main">
+          <div class="pin-board">
+            <div class="pin-head">
+              <h3><span aria-hidden="true">📌</span> 회의 결론</h3>
+              <button id="add-pin-btn" class="btn small ghost" type="button">+ 결론 추가</button>
+            </div>
+            <div id="pin-list" class="pin-list"></div>
+          </div>
+
+          <div class="chat-block">
+            <div id="chat-list" class="chat-list" aria-live="polite"></div>
+            <form id="chat-form" class="chat-form" autocomplete="off">
+              <input id="chat-input" type="text" maxlength="500" placeholder="메시지를 입력하세요…" aria-label="메시지" required>
+              <button class="btn primary" type="submit">전송</button>
+            </form>
+            <p id="chat-hint" class="empty-hint">왼쪽에서 안건을 선택하면 대화를 나눌 수 있습니다.</p>
+          </div>
+        </div>
+
+        <aside class="card vote-panel">
+          <div class="card-head">
+            <h2>투표</h2>
+            <button id="new-vote-btn" class="btn small" type="button">+ 투표</button>
+          </div>
+          <div id="vote-list" class="vote-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 작업실 -->
+    <section class="view" data-view="work" hidden>
+      <div class="work-layout">
+        <div class="card board-panel">
+          <div class="card-head">
+            <h2>공동 태스크 보드</h2>
+            <button id="new-task-btn" class="btn small" type="button">+ 작업 추가</button>
+          </div>
+          <div id="kanban" class="kanban"></div>
+        </div>
+
+        <aside class="card notes-panel">
+          <div class="card-head">
+            <h2>공유 메모 · 링크</h2>
+            <button id="new-note-btn" class="btn small" type="button">+ 추가</button>
+          </div>
+          <div id="note-list" class="note-list"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modal-root" class="modal-root" hidden>
+  <div class="modal-backdrop" data-close="1"></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-head"><h3 id="modal-title">제목</h3><button class="icon-btn" type="button" data-close="1" aria-label="닫기">✕</button></div>
+    <div id="modal-body" class="modal-body"></div>
+    <div id="modal-foot" class="modal-foot"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script type="module" src="./assets/app.js"></script>
+</body>
+</html>
