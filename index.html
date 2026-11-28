@@ -129,6 +129,29 @@
               <div class="zone-body" data-body="lounge"></div>
             </div>
           </div>
+
+          <div class="ai-strip">
+            <div class="ai-strip-head">
+              <h3><span aria-hidden="true">🤝</span> 연동 AI 멤버</h3>
+              <span class="hint">접속 인원과 별개로 늘 자리를 지키는 브리지</span>
+            </div>
+            <button id="ai-gemini" class="ai-member" type="button" aria-haspopup="dialog" aria-label="Gemini 연동 멤버 정보 보기">
+              <span class="ai-face" aria-hidden="true">✨</span>
+              <span class="ai-body">
+                <span class="ai-name-row">
+                  <span class="ai-name">Gemini</span>
+                  <span class="ai-badge">AI 브리지 · Drive 연동</span>
+                </span>
+                <span class="ai-role">Deep Research · 장문 분석 · 영어 예습</span>
+                <span class="ai-state">
+                  <i class="status-dot ai"></i>
+                  <span id="ai-gemini-state">상시 대기 (Drive 경유)</span>
+                </span>
+                <span id="ai-gemini-last" class="ai-last" hidden></span>
+              </span>
+            </button>
+          </div>
+
           <div class="map-legend">
             <span class="legend-item"><i class="status-dot idle"></i>대기 중</span>
             <span class="legend-item"><i class="status-dot work"></i>작업 중</span>

@@ -42,6 +42,22 @@ const TASK_COLS = [
   { key: "doing", label: "진행 중" },
   { key: "done",  label: "완료됨" }
 ];
+/* 연동 AI 멤버 — 실시간 접속자가 아니라 늘 자리를 지키는 고정 멤버.
+   정적 공개 페이지이므로 폴더 ID·이메일 같은 개인정보는 두지 않고,
+   Firebase RTDB 상태(선택)만 받아 마지막 작업을 보여 줍니다. */
+const AI_MEMBERS = {
+  gemini: {
+    key: "gemini",
+    id: "ai:gemini",
+    name: "Gemini",
+    emoji: "✨",
+    badge: "AI 브리지 · Drive 연동",
+    role: "Deep Research · 장문 분석 · 영어 예습",
+    idleState: "상시 대기 (Drive 경유)",
+    color: "#7c5cff"
+  }
+};
+
 const ON_MS = 120000;          // 이 시간 안에 heartbeat가 있으면 접속 중
 const STALE_MS = 10 * 60 * 1000;
 
@@ -56,6 +72,7 @@ const state = {
   pins: {},
   tasks: {},
   notes: {},
+  members: {},
   view: "map",
   connected: false,
   roomId: null, chatOff: null, voteOff: null, pinOff: null,
@@ -436,6 +453,10 @@ function subscribeAll() {
     state.notes = snap.val() || {};
     renderNotes();
   });
+  onValue(ref(db, `${OFFICE}/members`), (snap) => {
+    state.members = snap.val() || {};
+    renderAiMembers();
+  });
 
   setInterval(cleanStale, 90000);
 }
@@ -561,6 +582,66 @@ function renderPresence() {
   }
 
   renderRoster(list);
+}
+
+/* ---------------- 연동 AI 멤버 ---------------- */
+function aiInfo(key = "gemini") {
+  const raw = state.members ? state.members[key] : null;
+  const m = raw && typeof raw === "object" ? raw : null;
+  const idle = AI_MEMBERS[key].idleState;
+  const lastTitle = m && typeof m.lastTitle === "string" ? m.lastTitle.trim().slice(0, 80) : "";
+  const rawTs = m ? Number(m.lastAt || m.updatedAt || 0) : 0;
+  const lastTs = rawTs > 0 ? rawTs : 0;
+  const stateText = m && typeof m.state === "string" && m.state.trim() ? m.state.trim().slice(0, 40) : idle;
+  return { lastTitle, lastTs, stateText, busy: !!(m && m.busy) };
+}
+
+function renderAiMembers() {
+  const info = aiInfo();
+  const stateEl = $("#ai-gemini-state");
+  if (stateEl) stateEl.textContent = info.stateText;
+  const card = $("#ai-gemini");
+  if (card) card.classList.toggle("busy", info.busy);
+  const lastEl = $("#ai-gemini-last");
+  if (!lastEl) return;
+  if (info.lastTitle) {
+    const when = info.lastTs ? ` (${dateStr(info.lastTs)} ${timeStr(info.lastTs)})` : "";
+    lastEl.textContent = `최근 작업 · ${info.lastTitle}${when}`;
+    lastEl.hidden = false;
+  } else {
+    lastEl.textContent = "";
+    lastEl.hidden = true;
+  }
+}
+
+function openAiMember() {
+  const def = AI_MEMBERS.gemini;
+  const info = aiInfo();
+  const row = (k, v) => el("div", { class: "kv-row" }, [el("span", { class: "k", text: k }), el("span", { class: "v", text: v })]);
+  const last = info.lastTitle
+    ? `${info.lastTitle}${info.lastTs ? ` · ${dateStr(info.lastTs)} ${timeStr(info.lastTs)}` : ""}`
+    : "—";
+  openModal({
+    title: "연동 AI 멤버",
+    body: el("div", { class: "modal-body" }, [
+      el("div", { class: "detail" }, [
+        el("span", { class: `detail-face ai`, text: def.emoji }),
+        el("div", {}, [
+          el("div", { class: "detail-name", text: def.name }),
+          el("div", { class: "detail-status" }, [el("i", { class: "status-dot ai" }), document.createTextNode(info.stateText)])
+        ])
+      ]),
+      el("div", { class: "detail-message", text: def.role }),
+      el("div", { class: "kv" }, [
+        row("구분", def.badge),
+        row("연결", "Google Drive 경유 (비공개 폴더)"),
+        row("최근 작업", last),
+        row("작업실", "작업 추가에서 담당으로 선택")
+      ]),
+      el("p", { class: "form-hint", text: "접속 인원에는 포함되지 않습니다. 결과물은 작업실 보드에 담당 Gemini로 올립니다." })
+    ]),
+    actions: [{ label: "닫기", kind: "ghost" }]
+  });
 }
 
 function renderRoster(list) {
@@ -1088,9 +1169,12 @@ function taskCard(t) {
   const idx = TASK_COLS.findIndex((c) => c.key === (t.status || "todo"));
   const prev = TASK_COLS[idx - 1];
   const next = TASK_COLS[idx + 1];
+  const isAi = t.assigneeKind === "ai" || t.assigneeId === AI_MEMBERS.gemini.id;
   const assignee = t.assignee && t.assignee !== "none"
-    ? el("span", { class: "assignee" }, [
-        el("span", { class: "aface", style: `background:${safeColor(t.assigneeColor)}`, text: String(t.assigneeInitial || "ㅎ") }),
+    ? el("span", { class: "assignee" + (isAi ? " ai" : ""), title: isAi ? AI_MEMBERS.gemini.badge : undefined }, [
+        isAi
+          ? el("span", { class: "aface ai", text: AI_MEMBERS.gemini.emoji })
+          : el("span", { class: "aface", style: `background:${safeColor(t.assigneeColor)}`, text: String(t.assigneeInitial || "ㅎ") }),
         el("span", { class: "t", text: t.assignee })
       ])
     : el("span", { class: "assignee none", text: "담당 미정" });
@@ -1126,25 +1210,28 @@ function newTask() {
   const descInput = el("textarea", { maxlength: "300", placeholder: "필요하면 설명을 적어 주세요 (선택)" });
   const sel = el("select");
   sel.appendChild(el("option", { value: "", text: "담당 미정" }));
+  sel.appendChild(el("option", { value: AI_MEMBERS.gemini.id, text: `${AI_MEMBERS.gemini.emoji} ${AI_MEMBERS.gemini.name} (AI 브리지)` }));
   for (const p of onlinePresence()) sel.appendChild(el("option", { value: p.id, text: p.name }));
   const err = el("p", { class: "form-error", hidden: true });
 
   openModal({
     title: "작업 추가",
-    body: [field("제목", titleInput), field("설명", descInput), field("담당 피클", sel), err],
+    body: [field("제목", titleInput), field("설명", descInput), field("담당", sel, "✨ Gemini는 Drive로 전달된 결과물을 올릴 때 고릅니다."), err],
     actions: [
       { label: "취소", kind: "ghost" },
       {
         label: "추가", kind: "primary", onClick: (close) => {
           const title = titleInput.value.trim();
           if (!title) { err.textContent = "제목을 입력해 주세요."; err.hidden = false; return false; }
-          const p = sel.value ? onlinePresence().find((x) => x.id === sel.value) : null;
+          const isAi = sel.value === AI_MEMBERS.gemini.id;
+          const p = !isAi && sel.value ? onlinePresence().find((x) => x.id === sel.value) : null;
           push(ref(db, `${OFFICE}/tasks`), {
             title, desc: descInput.value.trim(), status: "todo",
-            assignee: p ? p.name : "none",
-            assigneeId: p ? p.id : null,
-            assigneeInitial: p ? p.initial : null,
-            assigneeColor: p ? p.color : null,
+            assignee: isAi ? `${AI_MEMBERS.gemini.emoji} ${AI_MEMBERS.gemini.name}` : (p ? p.name : "none"),
+            assigneeId: isAi ? AI_MEMBERS.gemini.id : (p ? p.id : null),
+            assigneeInitial: isAi ? AI_MEMBERS.gemini.emoji : (p ? p.initial : null),
+            assigneeColor: isAi ? AI_MEMBERS.gemini.color : (p ? p.color : null),
+            assigneeKind: isAi ? "ai" : null,
             by: state.me.name, createdAt: Date.now()
           }).then(() => { toast("작업을 추가했습니다."); close(); })
             .catch(() => { err.textContent = "추가하지 못했습니다."; err.hidden = false; });
@@ -1235,6 +1322,7 @@ $("#new-agenda-btn").addEventListener("click", newAgenda);
 $("#add-pin-btn").addEventListener("click", addPin);
 $("#new-vote-btn").addEventListener("click", newVote);
 $("#new-task-btn").addEventListener("click", newTask);
+$("#ai-gemini").addEventListener("click", openAiMember);
 $("#new-note-btn").addEventListener("click", newNote);
 
 window.addEventListener("beforeunload", () => {
@@ -1242,6 +1330,7 @@ window.addEventListener("beforeunload", () => {
 });
 
 /* ---------------- 부팅 ---------------- */
+renderAiMembers();
 subscribeAll();
 ensureOffice();
 

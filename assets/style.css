@@ -557,6 +557,75 @@ textarea { resize: vertical; min-height: 74px; }
 .roster-empty { font-size: 12px; color: var(--text-3); padding: 8px 2px; }
 .me-tag { font-size: 9px; font-weight: 800; color: var(--accent-2); background: var(--accent-soft); border-radius: 999px; padding: 0 5px; }
 
+/* ---------- 연동 AI 멤버 ---------- */
+.ai-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-strong);
+  min-width: 0;
+}
+.ai-strip-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.ai-strip-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-2);
+}
+.ai-strip-head .hint { margin-left: auto; }
+
+.ai-member {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  padding: 10px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, #7c5cff 28%, var(--border));
+  background: linear-gradient(135deg,
+    color-mix(in srgb, #7c5cff 10%, var(--surface)),
+    color-mix(in srgb, #0ea5a4 7%, var(--surface)));
+  transition: border-color .15s ease, transform .12s ease;
+}
+.ai-member:hover { border-color: color-mix(in srgb, #7c5cff 55%, var(--border)); transform: translateY(-1px); }
+.ai-member:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-face {
+  width: 40px; height: 40px; flex: none;
+  border-radius: 13px;
+  display: grid; place-items: center;
+  font-size: 19px;
+  background: linear-gradient(145deg, #7c5cff, #0ea5a4);
+  box-shadow: 0 4px 12px color-mix(in srgb, #7c5cff 32%, transparent);
+}
+.ai-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ai-name-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ai-name { font-size: 13px; font-weight: 800; }
+.ai-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fff;
+  background: linear-gradient(135deg, #7c5cff, #0ea5a4);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+.ai-role { font-size: 11px; color: var(--text-2); overflow-wrap: anywhere; }
+.ai-state { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--text-3); min-width: 0; }
+.ai-state span { overflow-wrap: anywhere; }
+.ai-last { font-size: 10.5px; font-weight: 600; color: var(--accent-2); overflow-wrap: anywhere; }
+.status-dot.ai { background: #7c5cff; box-shadow: 0 0 0 3px color-mix(in srgb, #7c5cff 18%, transparent); }
+.ai-member.busy .status-dot.ai { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+
+.assignee.ai { background: color-mix(in srgb, #7c5cff 12%, var(--surface)); border-color: color-mix(in srgb, #7c5cff 38%, var(--border)); }
+.assignee .aface.ai { background: linear-gradient(135deg, #7c5cff, #0ea5a4); }
+.detail-face.ai { background: linear-gradient(145deg, #7c5cff, #0ea5a4); }
+
 /* ---------- 회의실 ---------- */
 .meeting-layout {
   display: grid;
@@ -942,6 +1011,9 @@ textarea { resize: vertical; min-height: 74px; }
   .avatar .bubble { font-size: 8.5px; }
   .map-legend { gap: 8px; font-size: 10px; }
   .legend-note { margin-left: 0; width: 100%; }
+  .ai-member { padding: 9px; gap: 8px; }
+  .ai-face { width: 34px; height: 34px; border-radius: 11px; font-size: 16px; }
+  .ai-strip-head .hint { width: 100%; margin-left: 0; }
 
   .meeting-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "agendas" "main" "votes"; gap: 10px; }
   .agenda-list { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }

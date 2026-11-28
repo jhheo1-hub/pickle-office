@@ -13,7 +13,19 @@
 | --- | --- |
 | 🗺️ 오피스 맵 | 좌석 구역 · 회의실 · 작업실 · 공용 라운지 평면도. 접속 중인 피클이 자음 아바타 + 이름 + 상태 말풍선으로 실시간 배치. 구역을 누르면 이동, 다른 피클을 누르면 상세 상태 팝업 |
 | 💬 회의실 | 안건(토픽) 생성·전환, 실시간 다자간 채팅, 실시간 투표(득표율 바), 회의 결론(Pin) 보드 |
-| 🛠️ 작업실 | 칸반 보드(요청됨 / 진행 중 / 완료됨) + 담당 피클 배정, 공유 메모·링크 보드 |
+| 🛠️ 작업실 | 칸반 보드(요청됨 / 진행 중 / 완료됨) + 담당 배정, 공유 메모·링크 보드 |
+
+## 연동 AI 멤버
+
+오피스 맵 아래에 **✨ Gemini** 고정 카드가 늘 자리를 지킵니다(접속 인원에는 포함되지 않습니다).
+Gemini는 실시간 접속자가 아니라 **Google Drive(`02_Gemini_결과물`) 경유 브리지**로,
+Deep Research · 장문 분석 · 영어 예습 결과물을 작업실 보드에 올릴 때 담당으로 고릅니다.
+
+- 기본 표기: `AI 브리지 · Drive 연동` · `상시 대기 (Drive 경유)`
+- `/offices/main/members/gemini`에 `{ lastTitle, lastAt, state, busy }`가 들어오면 카드에 마지막 작업 제목·시각과 상태가 함께 표시됩니다. 데이터가 없으면 기본 상태로 렌더링됩니다.
+- 작업실 ➜ **+ 작업 추가**의 담당 목록에 `✨ Gemini (AI 브리지)`가 기본으로 들어 있습니다.
+
+> 공개 정적 페이지이므로 Drive 폴더 ID·이메일 같은 개인정보는 코드에 넣지 않습니다.
 
 상단 바에서 **내 상태**(대기 중 / 작업 중 / 회의 중 / 휴식 중 + 한 줄 메시지)를 바꾸고,
 실시간 접속 인원, 다크·라이트 테마, 입장 PIN 변경, 나가기를 쓸 수 있습니다.
@@ -52,7 +64,9 @@ assets/app.js                  Firebase 실시간 로직과 화면 렌더링
   "agendas":     { "<agendaId>": { "title": "", "createdBy": "", "createdAt": 0 } },
   "rooms":       { "<agendaId>": { "chat": {...}, "votes": {...}, "pins": {...} } },
   "tasks":       { "<taskId>": { "title": "", "desc": "", "status": "todo|doing|done",
-                                 "assignee": "", "by": "", "createdAt": 0 } },
+                                 "assignee": "", "assigneeId": "", "assigneeKind": "ai|null",
+                                 "assigneeInitial": "", "assigneeColor": "", "by": "", "createdAt": 0 } },
+  "members":     { "gemini": { "state": "", "lastTitle": "", "lastAt": 0, "busy": false } },  // 선택
   "notes":       { "<noteId>": { "title": "", "url": "", "text": "", "by": "", "createdAt": 0 } }
 }
 ```
