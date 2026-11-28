@@ -20,6 +20,7 @@ const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 const OFFICE = "offices/main";
 const DEFAULT_PIN = "2026";
+const PROFILE_KEY = "pickle-office-profile";   // 이름·자음·색상만 기억 (PIN은 저장하지 않음)
 
 const INITIALS = ["ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
 const COLORS = ["#4f7cf7", "#7c5cff", "#0ea5a4", "#f59e0b", "#ef4444", "#ec4899", "#22c55e", "#64748b"];
@@ -200,6 +201,47 @@ const gate = {
   color: COLORS[0]
 };
 
+/* ---------------- 입장 정보 기억 (이름·자음·색상, PIN 제외) ---------------- */
+function loadProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (!p || typeof p !== "object") return null;
+    return {
+      name: typeof p.name === "string" ? p.name.trim().slice(0, 16) : "",
+      initial: INITIALS.includes(p.initial) ? p.initial : null,
+      color: COLORS.includes(p.color) ? p.color : null
+    };
+  } catch (e) { return null; }
+}
+
+function saveProfile() {
+  try {
+    localStorage.setItem(PROFILE_KEY, JSON.stringify({
+      name: gate.name.value.trim().slice(0, 16),
+      initial: escInitial(gate.initial),
+      color: safeColor(gate.color)
+    }));
+  } catch (e) {}
+}
+
+function paintGateMark() {
+  if (!gate.mark) return;
+  gate.mark.textContent = gate.initial;
+  const box = gate.mark.parentElement;
+  if (box) box.style.background = `linear-gradient(145deg, ${gate.color}, color-mix(in srgb, ${gate.color} 55%, #6d3ff0))`;
+}
+
+/* 저장된 값 복원 — 없거나 깨진 값이면 기본값(ㅎ · COLORS[0]) 그대로 */
+(function restoreProfile() {
+  const p = loadProfile();
+  if (!p) return;
+  if (p.name) gate.name.value = p.name;
+  if (p.initial) gate.initial = p.initial;
+  if (p.color) gate.color = p.color;
+})();
+
 function buildGate() {
   for (const ini of INITIALS) {
     gate.initials.appendChild(el("button", {
@@ -216,7 +258,8 @@ function buildGate() {
           b.classList.toggle("selected", on);
           b.setAttribute("aria-checked", on ? "true" : "false");
         });
-        gate.mark.textContent = ini;
+        paintGateMark();
+        saveProfile();
       }
     }));
   }
@@ -236,12 +279,14 @@ function buildGate() {
           b.classList.toggle("selected", on);
           b.setAttribute("aria-checked", on ? "true" : "false");
         });
-        $("#gate-mark-letter").parentElement.style.background = `linear-gradient(145deg, ${c}, color-mix(in srgb, ${c} 55%, #6d3ff0))`;
+        paintGateMark();
+        saveProfile();
       }
     }));
   }
 }
 buildGate();
+paintGateMark();
 
 function gateError(msg) {
   gate.error.textContent = msg;
@@ -307,6 +352,7 @@ async function tryJoin(e) {
 }
 
 $("#gate-form").addEventListener("submit", tryJoin);
+gate.name.addEventListener("change", saveProfile);
 
 function clientId() {
   let id = sessionStorage.getItem("pickle-office-cid");
@@ -318,6 +364,7 @@ function clientId() {
 }
 
 async function enterOffice(name) {
+  saveProfile();
   const id = clientId();
   const saved = JSON.parse(sessionStorage.getItem("pickle-office-me") || "null");
   const me = {
