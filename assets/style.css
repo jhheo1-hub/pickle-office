@@ -626,6 +626,10 @@ textarea { resize: vertical; min-height: 74px; }
 .assignee .aface.ai { background: linear-gradient(135deg, #7c5cff, #0ea5a4); }
 .detail-face.ai { background: linear-gradient(145deg, #7c5cff, #0ea5a4); }
 
+@media (min-width: 721px) {
+  .ai-member { max-width: 560px; }
+}
+
 /* ---------- 회의실 ---------- */
 .meeting-layout {
   display: grid;
