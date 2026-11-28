@@ -53,9 +53,14 @@
       </div>
 
       <label class="field">
-        <span class="field-label">방 입장 PIN</span>
+        <span class="field-label" id="gate-pin-label">방 입장 PIN</span>
         <input id="gate-pin" type="password" inputmode="numeric" maxlength="8" placeholder="오피스 PIN 4자리" autocomplete="off" required>
-        <span class="field-hint">비서실에서 정한 PIN을 입력하세요. 이름·자음·색상은 이 브라우저에 기억되며, PIN은 저장되지 않습니다.</span>
+        <span class="field-hint" id="gate-pin-hint">비서실에서 정한 PIN을 입력하세요. 이름·자음·색상은 이 브라우저에 기억되며, PIN은 저장되지 않습니다.</span>
+      </label>
+
+      <label class="field" id="gate-pin2-field" hidden>
+        <span class="field-label">새 PIN 확인</span>
+        <input id="gate-pin2" type="password" inputmode="numeric" maxlength="8" placeholder="한 번 더 입력" autocomplete="new-password">
       </label>
 
       <p id="gate-error" class="gate-error" role="alert" hidden></p>

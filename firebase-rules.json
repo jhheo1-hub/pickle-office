@@ -1,0 +1,23 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "offices": {
+      "main": {
+        "meta": {
+          ".read": true,
+          ".write": true,
+          "pinHash": {
+            ".validate": "newData.isString() && newData.val().length == 64"
+          }
+        },
+        "presence": { ".read": true, ".write": true },
+        "agendas":  { ".read": true, ".write": true },
+        "rooms":    { ".read": true, ".write": true },
+        "tasks":    { ".read": true, ".write": true },
+        "notes":    { ".read": true, ".write": true },
+        "members":  { ".read": true, ".write": true }
+      }
+    }
+  }
+}

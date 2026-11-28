@@ -19,7 +19,10 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 const OFFICE = "offices/main";
-const DEFAULT_PIN = "2026";
+/* PIN은 코드·DB에 원문으로 두지 않습니다. 화면에서 받은 PIN을 SHA-256 해시로만 저장·비교합니다.
+   PIN_SALT는 해시 도메인 분리용 상수이며, PIN 원문은 어디에도 남기지 않습니다. */
+const PIN_SALT = "pickle-office-v1:";
+const PIN_MIN_LEN = 4;
 const PROFILE_KEY = "pickle-office-profile";   // 이름·자음·색상만 기억 (PIN은 저장하지 않음)
 
 const INITIALS = ["ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
@@ -129,6 +132,17 @@ function escInitial(v) {
 }
 function safeColor(v) { return COLORS.includes(v) ? v : COLORS[0]; }
 
+/* ---------------- PIN 해시 (Web Crypto) ---------------- */
+function hasWebCrypto() {
+  return !!(window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === "function");
+}
+
+async function hashPin(pin) {
+  const bytes = new TextEncoder().encode(PIN_SALT + String(pin));
+  const buf = await window.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /* ---------------- 테마 ---------------- */
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
@@ -205,11 +219,17 @@ function field(labelText, inputNode, hint) {
 }
 
 /* ---------------- 입장 화면 ---------------- */
+let gateMode = "join";   // join: 기존 PIN 확인 · setup: 새 PIN 정하기(첫 설정)
+
 const gate = {
   name: $("#gate-name"),
   initials: $("#gate-initials"),
   colors: $("#gate-colors"),
   pin: $("#gate-pin"),
+  pinLabel: $("#gate-pin-label"),
+  pinHint: $("#gate-pin-hint"),
+  pin2: $("#gate-pin2"),
+  pin2Field: $("#gate-pin2-field"),
   error: $("#gate-error"),
   submit: $("#gate-submit"),
   status: $("#gate-status"),
@@ -217,6 +237,26 @@ const gate = {
   initial: "ㅎ",
   color: COLORS[0]
 };
+
+function gateSubmitLabel() { return gateMode === "setup" ? "PIN 정하고 입장" : "입장하기"; }
+
+function setGateMode(mode) {
+  gateMode = mode === "setup" ? "setup" : "join";
+  const setup = gateMode === "setup";
+  if (gate.pin2Field) gate.pin2Field.hidden = !setup;
+  if (gate.pin2 && !setup) gate.pin2.value = "";
+  if (gate.pinLabel) gate.pinLabel.textContent = setup ? "새 PIN 정하기" : "방 입장 PIN";
+  if (gate.pin) {
+    gate.pin.placeholder = setup ? "새 PIN (4자리 이상)" : "오피스 PIN 4자리";
+    gate.pin.setAttribute("autocomplete", setup ? "new-password" : "off");
+  }
+  if (gate.pinHint) {
+    gate.pinHint.textContent = setup
+      ? "처음 여는 비서실입니다. 함께 쓸 PIN(4자리 이상)을 정하면 이후 이 PIN으로 입장합니다. PIN은 해시로만 저장됩니다."
+      : "비서실에서 정한 PIN을 입력하세요. 이름·자음·색상은 이 브라우저에 기억되며, PIN은 저장되지 않습니다.";
+  }
+  if (gate.submit && !gate.submit.disabled) gate.submit.textContent = gateSubmitLabel();
+}
 
 /* ---------------- 입장 정보 기억 (이름·자음·색상, PIN 제외) ---------------- */
 function loadProfile() {
@@ -312,16 +352,32 @@ function gateError(msg) {
 
 function setGateStatus(text) { gate.status.textContent = text; }
 
-/* PIN 초기화/확인 */
+/* PIN 초기 확인 — 처음 여는 오피스면 '새 PIN 정하기' 모드로, 예전 평문 PIN이 남아 있으면 해시로 이전합니다. */
 async function ensureOffice() {
+  if (!hasWebCrypto()) {
+    setGateStatus("이 브라우저에서는 보안 PIN 확인(Web Crypto)을 쓸 수 없습니다. 최신 브라우저로 열어 주세요.");
+    gate.submit.disabled = true;
+    return;
+  }
   try {
     const snap = await get(ref(db, `${OFFICE}/meta`));
-    const meta = snap.val();
-    if (!meta || !meta.pin) {
-      await update(ref(db, `${OFFICE}/meta`), { pin: DEFAULT_PIN, createdAt: (meta && meta.createdAt) || Date.now() });
-      setGateStatus("새 오피스가 준비되었습니다. PIN을 입력해 입장하세요.");
-    } else {
+    const meta = snap.val() || {};
+    if (meta.pinHash) {
+      setGateMode("join");
       setGateStatus("오피스 연결됨 · PIN을 입력해 입장하세요.");
+    } else if (meta.pin) {
+      /* 예전 평문 meta/pin → SHA-256 해시 1회 이전. PIN 값은 그대로 유지되므로 잠길 위험이 없습니다. */
+      const pinHash = await hashPin(String(meta.pin));
+      await update(ref(db, `${OFFICE}/meta`), {
+        pinHash, pin: null,
+        pinUpdatedAt: Number(meta.updatedAt || meta.createdAt || Date.now()),
+        updatedAt: Date.now()
+      });
+      setGateMode("join");
+      setGateStatus("오피스 연결됨 · PIN을 입력해 입장하세요.");
+    } else {
+      setGateMode("setup");
+      setGateStatus("처음 여는 비서실입니다. 함께 쓸 새 PIN을 정해 주세요.");
     }
     gate.submit.disabled = false;
   } catch (err) {
@@ -332,6 +388,24 @@ async function ensureOffice() {
 
 let failCount = 0;
 let gateCooldown = false;
+
+function gateBusy(on) {
+  gate.submit.textContent = on ? "확인 중…" : gateSubmitLabel();
+  gate.submit.disabled = on ? true : gateCooldown;
+}
+
+function gateFail(msg) {
+  failCount += 1;
+  gateError(msg);
+  gate.pin.select();
+  if (failCount >= 5) {
+    gateCooldown = true;
+    gateError("입력 횟수가 많습니다. 10초 후에 다시 시도해 주세요.");
+    gate.submit.disabled = true;
+    setTimeout(() => { gateCooldown = false; failCount = 0; gate.submit.disabled = false; }, 10000);
+  }
+}
+
 async function tryJoin(e) {
   if (e) e.preventDefault();
   if (gateCooldown) return;
@@ -340,31 +414,48 @@ async function tryJoin(e) {
   const pin = gate.pin.value.trim();
   if (!name) { gateError("피클 이름을 입력해 주세요."); gate.name.focus(); return; }
   if (name.length > 16) { gateError("이름은 16자까지 가능합니다."); return; }
-  if (!pin) { gateError("방 입장 PIN을 입력해 주세요."); gate.pin.focus(); return; }
+  if (!pin) { gateError(gateMode === "setup" ? "새 PIN을 입력해 주세요." : "방 입장 PIN을 입력해 주세요."); gate.pin.focus(); return; }
+  if (gateMode === "setup") {
+    if (pin.length < PIN_MIN_LEN) { gateError(`PIN은 ${PIN_MIN_LEN}자리 이상으로 정해 주세요.`); gate.pin.focus(); return; }
+    if (pin !== gate.pin2.value.trim()) { gateError("확인용 PIN이 서로 다릅니다. 다시 입력해 주세요."); gate.pin2.focus(); return; }
+  }
+  if (!hasWebCrypto()) { gateError("이 브라우저에서는 보안 PIN 확인을 쓸 수 없습니다. 최신 브라우저로 열어 주세요."); return; }
 
-  gate.submit.disabled = true;
-  gate.submit.textContent = "확인 중…";
+  gateBusy(true);
   try {
-    const snap = await get(ref(db, `${OFFICE}/meta/pin`));
-    const real = String(snap.val() || DEFAULT_PIN);
-    if (pin !== real) {
-      failCount += 1;
-      gateError("PIN이 맞지 않습니다. 비서실에서 안내받은 PIN을 확인해 주세요.");
-      gate.pin.select();
-      if (failCount >= 5) {
-        gateCooldown = true;
-        gateError("입력 횟수가 많습니다. 10초 후에 다시 시도해 주세요.");
-        gate.submit.disabled = true;
-        setTimeout(() => { gateCooldown = false; failCount = 0; gate.submit.disabled = false; }, 10000);
+    const snap = await get(ref(db, `${OFFICE}/meta/pinHash`));
+    const stored = snap.val() ? String(snap.val()) : "";
+    const hashed = await hashPin(pin);
+
+    if (!stored) {
+      /* 아직 PIN이 없는 오피스 — 지금 입력한 PIN으로 첫 설정 */
+      if (gateMode !== "setup") {
+        setGateMode("setup");
+        gateError("아직 정해진 PIN이 없습니다. 새 PIN을 정해 주세요.");
+        return;
       }
+      await update(ref(db, `${OFFICE}/meta`), {
+        pinHash: hashed, pin: null, pinUpdatedAt: Date.now(), updatedAt: Date.now()
+      });
+      setGateMode("join");
+      await enterOffice(name);
+      return;
+    }
+
+    if (gateMode === "setup") {
+      setGateMode("join");
+      gateError("다른 참여자가 먼저 PIN을 정했습니다. 그 PIN으로 입장해 주세요.");
+      return;
+    }
+    if (hashed !== stored) {
+      gateFail("PIN이 맞지 않습니다. 비서실에서 안내받은 PIN을 확인해 주세요.");
       return;
     }
     await enterOffice(name);
   } catch (err) {
     gateError("입장 처리 중 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.");
   } finally {
-    gate.submit.textContent = "입장하기";
-    if (!gateCooldown) gate.submit.disabled = false;
+    gateBusy(false);
   }
 }
 
@@ -754,34 +845,47 @@ function openStatusModal() {
 }
 
 function openPinModal() {
-  const curInput = el("input", { type: "password", inputmode: "numeric", maxlength: "8", placeholder: "현재 PIN" });
-  const newInput = el("input", { type: "password", inputmode: "numeric", maxlength: "8", placeholder: "새 PIN (4자리 권장)" });
+  const curInput = el("input", { type: "password", inputmode: "numeric", maxlength: "8", placeholder: "현재 PIN", autocomplete: "off" });
+  const newInput = el("input", { type: "password", inputmode: "numeric", maxlength: "8", placeholder: "새 PIN (4자리 이상)", autocomplete: "new-password" });
   const err = el("p", { class: "form-error", hidden: true });
+  const fail = (msg) => { err.textContent = msg; err.hidden = false; };
+
+  const changePin = async (close) => {
+    const cur = curInput.value.trim();
+    const next = newInput.value.trim();
+    if (!next || next.length < PIN_MIN_LEN) { fail(`새 PIN은 ${PIN_MIN_LEN}자리 이상으로 정해 주세요.`); return; }
+    if (!hasWebCrypto()) { fail("이 브라우저에서는 보안 PIN 저장을 쓸 수 없습니다."); return; }
+    try {
+      const snap = await get(ref(db, `${OFFICE}/meta`));
+      const meta = snap.val() || {};
+      if (meta.pinHash) {
+        if ((await hashPin(cur)) !== String(meta.pinHash)) { fail("현재 PIN이 맞지 않습니다."); return; }
+      } else if (meta.pin) {
+        if (cur !== String(meta.pin)) { fail("현재 PIN이 맞지 않습니다."); return; }
+      }
+      const pinHash = await hashPin(next);
+      await update(ref(db, `${OFFICE}/meta`), {
+        pinHash, pin: null, pinUpdatedAt: Date.now(),
+        updatedAt: Date.now(), updatedBy: state.me.name
+      });
+      toast("입장 PIN을 변경했습니다.");
+      close();
+    } catch (e) {
+      fail("PIN을 변경하지 못했습니다.");
+    }
+  };
+
   openModal({
     title: "입장 PIN 변경",
     body: [
-      el("p", { class: "form-hint", text: "비서실에 함께 쓰는 PIN입니다. 바꾸면 이후 입장하는 피클은 새 PIN이 필요합니다." }),
+      el("p", { class: "form-hint", text: "비서실에 함께 쓰는 PIN입니다. 바꾸면 이후 입장하는 피클은 새 PIN이 필요합니다. PIN은 SHA-256 해시로만 저장되어 화면·DB에 원문이 남지 않습니다." }),
       field("현재 PIN", curInput),
       field("새 PIN", newInput),
       err
     ],
     actions: [
       { label: "취소", kind: "ghost" },
-      {
-        label: "변경", kind: "primary", onClick: (close) => {
-          const cur = curInput.value.trim();
-          const next = newInput.value.trim();
-          if (!next || next.length < 4) { err.textContent = "새 PIN은 4자리 이상으로 정해 주세요."; err.hidden = false; return false; }
-          get(ref(db, `${OFFICE}/meta/pin`)).then((snap) => {
-            const real = String(snap.val() || DEFAULT_PIN);
-            if (cur !== real) { err.textContent = "현재 PIN이 맞지 않습니다."; err.hidden = false; return; }
-            update(ref(db, `${OFFICE}/meta`), { pin: next, updatedAt: Date.now(), updatedBy: state.me.name })
-              .then(() => { toast("입장 PIN을 변경했습니다."); close(); })
-              .catch(() => { err.textContent = "변경하지 못했습니다."; err.hidden = false; });
-          }).catch(() => { err.textContent = "PIN을 확인하지 못했습니다."; err.hidden = false; });
-          return false;
-        }
-      }
+      { label: "변경", kind: "primary", onClick: (close) => { changePin(close); return false; } }
     ]
   });
 }
@@ -1355,5 +1459,5 @@ ensureOffice();
   }).then(() => onDisconnect(presRef).remove()).catch(() => {});
 })();
 
-/* 테스트/디버그용 표면 (개인정보 없음) */
-window.__office = { state, setView };
+/* 테스트/디버그용 표면 (개인정보·비밀 없음) */
+window.__office = { state, setView, gateMode: () => gateMode, hashPin };
