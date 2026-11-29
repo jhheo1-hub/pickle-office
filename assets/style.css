@@ -137,7 +137,7 @@ b, strong { font-weight: 700; }
 .icon-btn:hover { background: var(--surface-3); }
 .icon-btn.danger:hover { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 
-input[type="text"], input[type="password"], input[type="url"], textarea, select {
+input[type="text"], input[type="password"], input[type="email"], input[type="url"], textarea, select {
   width: 100%;
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
@@ -197,6 +197,25 @@ textarea { resize: vertical; min-height: 74px; }
 .field { display: flex; flex-direction: column; gap: 7px; }
 .field-label { font-size: 12.5px; font-weight: 700; color: var(--text-2); }
 .field-hint { font-size: 11.5px; color: var(--text-3); }
+
+.gate-account {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 16px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-2);
+  min-width: 0;
+}
+.gate-account-label { font-size: 11px; font-weight: 700; color: var(--text-3); flex: none; }
+.gate-account-mail {
+  font-size: 12.5px; font-weight: 600; color: var(--text-2);
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gate-account .btn { flex: none; }
+.gate-auth { display: flex; flex-direction: column; gap: 15px; }
+.gate-signup-note { text-align: center; margin-top: -4px; }
 
 .chip-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .initial-chip {

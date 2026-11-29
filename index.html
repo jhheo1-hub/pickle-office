@@ -36,10 +36,38 @@
       </div>
     </div>
 
+    <div id="gate-account" class="gate-account" hidden>
+      <span class="gate-account-label">로그인됨</span>
+      <span class="gate-account-mail" id="gate-account-mail"></span>
+      <button id="gate-switch" class="btn small ghost" type="button">다른 계정</button>
+    </div>
+
     <form id="gate-form" class="gate-form" novalidate>
+      <div id="gate-auth-fields" class="gate-auth">
+        <label class="field">
+          <span class="field-label">이메일</span>
+          <input id="gate-email" type="email" inputmode="email" maxlength="120" placeholder="office@pickle-office.local" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </label>
+
+        <label class="field">
+          <span class="field-label">비밀번호</span>
+          <input id="gate-password" type="password" maxlength="128" placeholder="비밀번호" autocomplete="current-password" required>
+        </label>
+      </div>
+
       <label class="field">
-        <span class="field-label">내 피클 이름</span>
-        <input id="gate-name" type="text" maxlength="16" placeholder="예: ㅎㅈ 비서" autocomplete="off" required>
+        <span class="field-label">표시 이름</span>
+        <input id="gate-name" type="text" maxlength="16" placeholder="예: 정훈 / 허정 / 후니" autocomplete="off" required>
+      </label>
+
+      <label class="field">
+        <span class="field-label">역할</span>
+        <select id="gate-role" aria-label="역할 선택">
+          <option value="owner">오피스 오너</option>
+          <option value="assistant" selected>피클 비서</option>
+          <option value="member">멤버</option>
+          <option value="guest">게스트</option>
+        </select>
       </label>
 
       <div class="field">
@@ -52,21 +80,11 @@
         <div id="gate-colors" class="swatch-row" role="radiogroup" aria-label="캐릭터 색상"></div>
       </div>
 
-      <label class="field">
-        <span class="field-label" id="gate-pin-label">방 입장 PIN</span>
-        <input id="gate-pin" type="password" inputmode="numeric" maxlength="8" placeholder="오피스 PIN 4자리" autocomplete="off" required>
-        <span class="field-hint" id="gate-pin-hint">비서실에서 정한 PIN을 입력하세요. 이름·자음·색상은 이 브라우저에 기억되며, PIN은 저장되지 않습니다.</span>
-      </label>
-
-      <label class="field" id="gate-pin2-field" hidden>
-        <span class="field-label">새 PIN 확인</span>
-        <input id="gate-pin2" type="password" inputmode="numeric" maxlength="8" placeholder="한 번 더 입력" autocomplete="new-password">
-      </label>
-
       <p id="gate-error" class="gate-error" role="alert" hidden></p>
 
-      <button id="gate-submit" class="btn primary block" type="submit">입장하기</button>
-      <p id="gate-status" class="gate-status">연결 준비 중…</p>
+      <button id="gate-submit" class="btn primary block" type="submit">로그인하고 입장</button>
+      <p id="gate-status" class="gate-status">로그인 정보를 확인하는 중…</p>
+      <p class="field-hint gate-signup-note">회원가입은 없습니다. 비서실에서 발급한 계정으로만 입장할 수 있습니다.</p>
     </form>
   </div>
   <p class="gate-foot">PIKLE OFFICE · 실시간 공유 오피스</p>
@@ -95,8 +113,7 @@
         </span>
       </button>
       <button id="theme-btn" class="icon-btn" type="button" title="다크/라이트 전환" aria-label="테마 전환">🌙</button>
-      <button id="pin-btn" class="icon-btn" type="button" title="입장 PIN 변경" aria-label="PIN 변경">🔑</button>
-      <button id="leave-btn" class="icon-btn danger" type="button" title="나가기" aria-label="나가기">🚪</button>
+      <button id="leave-btn" class="icon-btn danger" type="button" title="로그아웃하고 나가기" aria-label="나가기">🚪</button>
     </div>
   </header>
 

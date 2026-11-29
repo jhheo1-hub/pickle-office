@@ -28,53 +28,41 @@ Deep Research · 장문 분석 · 영어 예습 결과물을 작업실 보드에
 > 공개 정적 페이지이므로 Drive 폴더 ID·이메일 같은 개인정보는 코드에 넣지 않습니다.
 
 상단 바에서 **내 상태**(대기 중 / 작업 중 / 회의 중 / 휴식 중 + 한 줄 메시지)를 바꾸고,
-실시간 접속 인원, 다크·라이트 테마, 입장 PIN 변경, 나가기를 쓸 수 있습니다.
+실시간 접속 인원, 다크·라이트 테마, 로그아웃(나가기)을 쓸 수 있습니다.
 모바일 390px과 데스크톱 모두 지원합니다.
 
-## 입장
+## 입장 (Firebase Authentication)
 
-입장 화면에서 ① 내 피클 이름 ② 캐릭터 자음·색상 ③ 방 입장 PIN 을 넣습니다.
-PIN이 맞지 않으면 입장이 차단됩니다. PIN은 입장 후 상단 🔑 버튼에서 현재 PIN을 확인한 뒤 바꿀 수 있습니다.
+입장 화면에서 ① **이메일·비밀번호**(Firebase Authentication Email/Password)로 로그인하고
+② **표시 이름**(예: 정훈 / 허정 / 후니) ③ **역할**(오피스 오너 · 피클 비서 · 멤버 · 게스트)
+④ 캐릭터 자음·색상을 정해 들어갑니다.
 
-- **PIN은 평문으로 저장하지 않습니다.** 입력한 PIN을 `SHA-256("pickle-office-v1:" + PIN)` 해시로 바꿔
-  `/offices/main/meta/pinHash`(64자)에만 저장하고, 입장·변경 때 해시끼리 비교합니다.
-  코드에도 기본 PIN 상수가 없습니다(예전 `const DEFAULT_PIN` 제거).
-- 예전 평문 `meta/pin` 값이 DB에 남아 있으면 **처음 접속할 때 자동으로 해시로 1회 이전**하고 평문은 지웁니다
-  (PIN 값은 그대로 유지되어 기존 참여자가 잠기지 않습니다).
-- `meta/pinHash`가 아직 없는 새 오피스는 입장 화면이 **"새 PIN 정하기"** 모드로 바뀌어,
-  새 PIN과 확인용 PIN을 두 번 받아 정합니다. 정해진 기본값은 없습니다.
-
-한 번 입장한 브라우저는 **이름 · 자음 · 색상**을 `localStorage`(`pickle-office-profile`)에 기억해
-다음 방문·새로고침 때 자동으로 채워 둡니다. 그래서 재방문 시에는 PIN만 입력하면 바로 입장됩니다.
-**PIN은 저장하지 않습니다**(매번 직접 입력).
-
-> PIN은 같은 오피스에 들어오는 피클을 가려내는 가벼운 출입문입니다(데이터 자체를 암호화하지는 않습니다).
-> 민감한 개인정보는 이 화면 어디에도 저장하지 않습니다.
+- **회원가입 기능은 없습니다.** 계정은 Firebase 콘솔 → Authentication → Users에서 관리자가 직접 추가한
+  계정만 로그인할 수 있습니다(외부인 가입 차단). 이메일·비밀번호는 코드에 넣지 않습니다.
+- 로그인 검증은 Firebase 서버가 처리하고, 브라우저에는 세션만 남습니다. 비밀번호는 어디에도 저장·표시되지 않습니다.
+- `onAuthStateChanged`로 세션을 확인하므로 **새로고침해도 저장된 표시 이름이 있으면 자동 입장**합니다.
+  표시 이름이 없으면 이름·역할만 입력하면 됩니다.
+- 상단 🚪 버튼은 `firebase.auth().signOut()`으로 **로그아웃**하고 입장 화면으로 돌아갑니다.
+- 표시 이름·역할·자음·색상은 `localStorage`(`pickle-office-profile`)에 기억됩니다.
+- 로그인 실패 시 한국어 안내를 보여 줍니다(이메일·비밀번호 불일치, 시도 과다, 사용 중지 계정, 네트워크 오류 등).
 
 ## 보안 · Firebase 규칙
 
-이 페이지는 정적 페이지라 PIN 확인이 브라우저에서 이뤄집니다. 따라서 **PIN 해시 전환만으로는
-데이터가 숨겨지지 않습니다.** DB를 실제로 잠그려면 Firebase 콘솔의 규칙을 함께 적용해야 합니다.
+`firebase-rules.json`은 **로그인한 사용자만** 읽기·쓰기 가능한 규칙입니다.
+`pickle-office-deff0` → Realtime Database → 규칙에 붙여넣으면 반영됩니다.
 
-### 1단계 — 바로 적용 (코드 수정 불필요)
+```json
+{
+  "rules": {
+    ".read": "auth != null",
+    ".write": "auth != null"
+  }
+}
+```
 
-`pickle-office-deff0` → Realtime Database → 규칙에 `firebase-rules.json` 내용을 붙여넣습니다.
-
-- 루트 `/.json`·`/.json?shallow=true` 같은 **전체 덤프를 차단**하고 `/offices/main` 하위 경로만 연다.
-- `meta/pinHash`는 64자 해시만 허용한다(평문 PIN 재유입 차단).
-
-> 남는 한계: `/offices/main/tasks.json`처럼 경로를 직접 지정하면 여전히 읽힌다(무인증).
-
-### 2단계 — 진짜 잠금 (Firebase Auth 연동, 선택)
-
-1. Firebase 콘솔 → Authentication → Sign-in method → **Email/Password** 사용 설정
-   (익명 로그인은 켜지 않습니다).
-2. Users → **사용자 추가**로 공용 계정 1개 생성(예: `office@pickle-office-deff0.firebaseapp.com`,
-   비밀번호는 6자 이상 — 4자리 PIN을 쓸 수 없으므로 `PIN + 고정 접미사` 형태로 만듭니다).
-3. 규칙의 `offices/main`에 `.read`/`.write`를 `auth != null`로 바꿉니다.
-4. 앱에 Firebase Auth 로그인(`signInWithEmailAndPassword`)과 PIN 변경 시 비밀번호 갱신을 넣습니다.
-
-3~4단계는 앱 코드 수정이 필요하므로 별도 작업으로 진행합니다.
+- 로그인하지 않은 요청은 `/offices/main/tasks.json`처럼 경로를 직접 지정해도 거부됩니다.
+- ⚠️ 순서: **① 계정 생성(Authentication → Users) → ② 앱 배포 → ③ 규칙 적용**.
+  계정 없이 규칙을 먼저 잠그면 앱이 데이터를 읽지 못합니다.
 
 ## 구성
 
@@ -90,8 +78,8 @@ firebase-rules.json            Firebase Realtime Database 보안 규칙(콘솔�
 
 ```json
 {
-  "meta":        { "pinHash": "<64자 SHA-256 해시>", "pinUpdatedAt": 0, "createdAt": 0, "updatedAt": 0 },
-  "presence":    { "<clientId>": { "name": "", "initial": "ㅎ", "color": "#4f7cf7",
+  "meta":        { "createdAt": 0, "updatedAt": 0 },
+  "presence":    { "<clientId>": { "name": "", "initial": "ㅎ", "color": "#4f7cf7", "role": "owner|assistant|member|guest", "uid": "<Firebase UID>",
                                    "status": "idle|work|meeting|rest",
                                    "message": "", "zone": "seats|meeting|work|lounge",
                                    "joinedAt": 0, "lastSeen": 0 } },

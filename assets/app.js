@@ -3,8 +3,11 @@
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
 import {
-  getDatabase, ref, onValue, get, set, update, push, remove, onDisconnect, off
+  getDatabase, ref, onValue, set, update, push, remove, onDisconnect, off
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-database.js";
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut
+} from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCCt42d8fM-R-shx1jNmB2MxUvOrGb45TU",
@@ -18,12 +21,18 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
+const auth = getAuth(app);
 const OFFICE = "offices/main";
-/* PIN은 코드·DB에 원문으로 두지 않습니다. 화면에서 받은 PIN을 SHA-256 해시로만 저장·비교합니다.
-   PIN_SALT는 해시 도메인 분리용 상수이며, PIN 원문은 어디에도 남기지 않습니다. */
-const PIN_SALT = "pickle-office-v1:";
-const PIN_MIN_LEN = 4;
-const PROFILE_KEY = "pickle-office-profile";   // 이름·자음·색상만 기억 (PIN은 저장하지 않음)
+/* 로그인은 Firebase Authentication(Email/Password)이 서버에서 검증합니다.
+   이메일·비밀번호는 코드에 두지 않고(콘솔에 등록된 계정만 로그인), 브라우저에는 세션만 남습니다. */
+const PROFILE_KEY = "pickle-office-profile";   // 표시 이름·역할·자음·색상만 기억 (비밀번호는 저장하지 않음)
+const ROLES = [
+  { key: "owner",     label: "오피스 오너" },
+  { key: "assistant", label: "피클 비서" },
+  { key: "member",    label: "멤버" },
+  { key: "guest",     label: "게스트" }
+];
+const DEFAULT_ROLE = "assistant";
 
 const INITIALS = ["ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
 const COLORS = ["#4f7cf7", "#7c5cff", "#0ea5a4", "#f59e0b", "#ef4444", "#ec4899", "#22c55e", "#64748b"];
@@ -131,17 +140,11 @@ function escInitial(v) {
   return INITIALS.includes(v) ? v : (String(v || "").trim().slice(0, 1) || "ㅎ");
 }
 function safeColor(v) { return COLORS.includes(v) ? v : COLORS[0]; }
-
-/* ---------------- PIN 해시 (Web Crypto) ---------------- */
-function hasWebCrypto() {
-  return !!(window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === "function");
+function roleLabel(v) {
+  const hit = ROLES.find((r) => r.key === v);
+  return hit ? hit.label : ROLES.find((r) => r.key === DEFAULT_ROLE).label;
 }
-
-async function hashPin(pin) {
-  const bytes = new TextEncoder().encode(PIN_SALT + String(pin));
-  const buf = await window.crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
-}
+function safeRole(v) { return ROLES.some((r) => r.key === v) ? v : DEFAULT_ROLE; }
 
 /* ---------------- 테마 ---------------- */
 function applyTheme(theme) {
@@ -218,18 +221,21 @@ function field(labelText, inputNode, hint) {
   ]);
 }
 
-/* ---------------- 입장 화면 ---------------- */
-let gateMode = "join";   // join: 기존 PIN 확인 · setup: 새 PIN 정하기(첫 설정)
+/* ---------------- 입장 화면 (Firebase Auth 로그인) ---------------- */
+let authUser = null;      // 로그인된 Firebase 사용자 (없으면 로그인 화면)
+let entering = false;
 
 const gate = {
+  account: $("#gate-account"),
+  accountMail: $("#gate-account-mail"),
+  switchBtn: $("#gate-switch"),
+  authFields: $("#gate-auth-fields"),
+  email: $("#gate-email"),
+  password: $("#gate-password"),
   name: $("#gate-name"),
+  role: $("#gate-role"),
   initials: $("#gate-initials"),
   colors: $("#gate-colors"),
-  pin: $("#gate-pin"),
-  pinLabel: $("#gate-pin-label"),
-  pinHint: $("#gate-pin-hint"),
-  pin2: $("#gate-pin2"),
-  pin2Field: $("#gate-pin2-field"),
   error: $("#gate-error"),
   submit: $("#gate-submit"),
   status: $("#gate-status"),
@@ -238,27 +244,45 @@ const gate = {
   color: COLORS[0]
 };
 
-function gateSubmitLabel() { return gateMode === "setup" ? "PIN 정하고 입장" : "입장하기"; }
+function gateSubmitLabel() { return authUser ? "입장하기" : "로그인하고 입장"; }
 
-function setGateMode(mode) {
-  gateMode = mode === "setup" ? "setup" : "join";
-  const setup = gateMode === "setup";
-  if (gate.pin2Field) gate.pin2Field.hidden = !setup;
-  if (gate.pin2 && !setup) gate.pin2.value = "";
-  if (gate.pinLabel) gate.pinLabel.textContent = setup ? "새 PIN 정하기" : "방 입장 PIN";
-  if (gate.pin) {
-    gate.pin.placeholder = setup ? "새 PIN (4자리 이상)" : "오피스 PIN 4자리";
-    gate.pin.setAttribute("autocomplete", setup ? "new-password" : "off");
-  }
-  if (gate.pinHint) {
-    gate.pinHint.textContent = setup
-      ? "처음 여는 비서실입니다. 함께 쓸 PIN(4자리 이상)을 정하면 이후 이 PIN으로 입장합니다. PIN은 해시로만 저장됩니다."
-      : "비서실에서 정한 PIN을 입력하세요. 이름·자음·색상은 이 브라우저에 기억되며, PIN은 저장되지 않습니다.";
+/* 로그인됨/로그인 전 화면 전환 — 비밀번호 입력칸은 로그인 전에만 보입니다. */
+function showAccount(user) {
+  authUser = user || null;
+  if (authUser) {
+    gate.account.hidden = false;
+    gate.accountMail.textContent = authUser.email || "로그인됨";
+    gate.authFields.hidden = true;
+    gate.email.value = "";
+    gate.password.value = "";
+  } else {
+    gate.account.hidden = true;
+    gate.accountMail.textContent = "";
+    gate.authFields.hidden = false;
   }
   if (gate.submit && !gate.submit.disabled) gate.submit.textContent = gateSubmitLabel();
 }
 
-/* ---------------- 입장 정보 기억 (이름·자음·색상, PIN 제외) ---------------- */
+/* Firebase Auth 오류 코드 → 한국어 안내 */
+function authErrorText(err) {
+  const code = String((err && err.code) || "");
+  switch (code) {
+    case "auth/invalid-email": return "이메일 형식이 올바르지 않습니다.";
+    case "auth/missing-password": return "비밀번호를 입력해 주세요.";
+    case "auth/user-not-found":
+    case "auth/wrong-password":
+    case "auth/invalid-credential":
+    case "auth/invalid-login-credentials": return "이메일 또는 비밀번호가 올바르지 않습니다.";
+    case "auth/user-disabled": return "사용이 중지된 계정입니다. 비서실 관리자에게 문의해 주세요.";
+    case "auth/too-many-requests": return "시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.";
+    case "auth/network-request-failed": return "네트워크 연결을 확인한 뒤 다시 시도해 주세요.";
+    case "auth/operation-not-allowed": return "이 프로젝트에서 이메일/비밀번호 로그인이 꺼져 있습니다. Firebase Console → Authentication에서 사용 설정해 주세요.";
+    case "auth/unauthorized-domain": return "이 주소에서는 로그인이 허용되지 않습니다. Firebase Console → Authentication → Settings의 승인된 도메인을 확인해 주세요.";
+    default: return "로그인하지 못했습니다. 이메일·비밀번호를 확인하고 다시 시도해 주세요.";
+  }
+}
+
+/* ---------------- 입장 정보 기억 (표시 이름·역할·자음·색상, 비밀번호 제외) ---------------- */
 function loadProfile() {
   try {
     const raw = localStorage.getItem(PROFILE_KEY);
@@ -267,16 +291,19 @@ function loadProfile() {
     if (!p || typeof p !== "object") return null;
     return {
       name: typeof p.name === "string" ? p.name.trim().slice(0, 16) : "",
+      role: ROLES.some((r) => r.key === p.role) ? p.role : null,
       initial: INITIALS.includes(p.initial) ? p.initial : null,
       color: COLORS.includes(p.color) ? p.color : null
     };
   } catch (e) { return null; }
 }
 
-function saveProfile() {
+function saveProfile(nameOverride) {
+  const name = (typeof nameOverride === "string" ? nameOverride : gate.name.value).trim().slice(0, 16);
   try {
     localStorage.setItem(PROFILE_KEY, JSON.stringify({
-      name: gate.name.value.trim().slice(0, 16),
+      name,
+      role: safeRole(gate.role.value),
       initial: escInitial(gate.initial),
       color: safeColor(gate.color)
     }));
@@ -295,6 +322,7 @@ function paintGateMark() {
   const p = loadProfile();
   if (!p) return;
   if (p.name) gate.name.value = p.name;
+  if (p.role) gate.role.value = p.role;
   if (p.initial) gate.initial = p.initial;
   if (p.color) gate.color = p.color;
 })();
@@ -352,40 +380,7 @@ function gateError(msg) {
 
 function setGateStatus(text) { gate.status.textContent = text; }
 
-/* PIN 초기 확인 — 처음 여는 오피스면 '새 PIN 정하기' 모드로, 예전 평문 PIN이 남아 있으면 해시로 이전합니다. */
-async function ensureOffice() {
-  if (!hasWebCrypto()) {
-    setGateStatus("이 브라우저에서는 보안 PIN 확인(Web Crypto)을 쓸 수 없습니다. 최신 브라우저로 열어 주세요.");
-    gate.submit.disabled = true;
-    return;
-  }
-  try {
-    const snap = await get(ref(db, `${OFFICE}/meta`));
-    const meta = snap.val() || {};
-    if (meta.pinHash) {
-      setGateMode("join");
-      setGateStatus("오피스 연결됨 · PIN을 입력해 입장하세요.");
-    } else if (meta.pin) {
-      /* 예전 평문 meta/pin → SHA-256 해시 1회 이전. PIN 값은 그대로 유지되므로 잠길 위험이 없습니다. */
-      const pinHash = await hashPin(String(meta.pin));
-      await update(ref(db, `${OFFICE}/meta`), {
-        pinHash, pin: null,
-        pinUpdatedAt: Number(meta.updatedAt || meta.createdAt || Date.now()),
-        updatedAt: Date.now()
-      });
-      setGateMode("join");
-      setGateStatus("오피스 연결됨 · PIN을 입력해 입장하세요.");
-    } else {
-      setGateMode("setup");
-      setGateStatus("처음 여는 비서실입니다. 함께 쓸 새 PIN을 정해 주세요.");
-    }
-    gate.submit.disabled = false;
-  } catch (err) {
-    setGateStatus("오피스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-    gate.submit.disabled = true;
-  }
-}
-
+/* 로그인 상태 확인 — Firebase Auth 세션이 남아 있으면 자동으로 비서실에 입장합니다. */
 let failCount = 0;
 let gateCooldown = false;
 
@@ -394,73 +389,105 @@ function gateBusy(on) {
   gate.submit.disabled = on ? true : gateCooldown;
 }
 
-function gateFail(msg) {
+function gateFail() {
   failCount += 1;
-  gateError(msg);
-  gate.pin.select();
   if (failCount >= 5) {
     gateCooldown = true;
-    gateError("입력 횟수가 많습니다. 10초 후에 다시 시도해 주세요.");
+    gateError("시도가 너무 많습니다. 10초 후에 다시 시도해 주세요.");
     gate.submit.disabled = true;
     setTimeout(() => { gateCooldown = false; failCount = 0; gate.submit.disabled = false; }, 10000);
   }
 }
 
-async function tryJoin(e) {
+async function tryGate(e) {
   if (e) e.preventDefault();
-  if (gateCooldown) return;
+  if (gateCooldown || entering) return;
   gateError("");
-  const name = gate.name.value.trim();
-  const pin = gate.pin.value.trim();
-  if (!name) { gateError("피클 이름을 입력해 주세요."); gate.name.focus(); return; }
-  if (name.length > 16) { gateError("이름은 16자까지 가능합니다."); return; }
-  if (!pin) { gateError(gateMode === "setup" ? "새 PIN을 입력해 주세요." : "방 입장 PIN을 입력해 주세요."); gate.pin.focus(); return; }
-  if (gateMode === "setup") {
-    if (pin.length < PIN_MIN_LEN) { gateError(`PIN은 ${PIN_MIN_LEN}자리 이상으로 정해 주세요.`); gate.pin.focus(); return; }
-    if (pin !== gate.pin2.value.trim()) { gateError("확인용 PIN이 서로 다릅니다. 다시 입력해 주세요."); gate.pin2.focus(); return; }
-  }
-  if (!hasWebCrypto()) { gateError("이 브라우저에서는 보안 PIN 확인을 쓸 수 없습니다. 최신 브라우저로 열어 주세요."); return; }
 
+  const name = gate.name.value.trim();
+  if (!name) { gateError("표시 이름을 입력해 주세요. (예: 정훈)"); gate.name.focus(); return; }
+  if (name.length > 16) { gateError("표시 이름은 16자까지 가능합니다."); return; }
+
+  /* 1) 로그인 전 — 이메일·비밀번호로 Firebase Auth 로그인 */
+  if (!authUser) {
+    const email = gate.email.value.trim();
+    const password = gate.password.value;
+    if (!email) { gateError("이메일을 입력해 주세요."); gate.email.focus(); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { gateError("이메일 형식이 올바르지 않습니다."); gate.email.focus(); return; }
+    if (!password) { gateError("비밀번호를 입력해 주세요."); gate.password.focus(); return; }
+
+    saveProfile(name);
+    gateBusy(true);
+    let user = null;
+    try {
+      user = (await signInWithEmailAndPassword(auth, email, password)).user;
+    } catch (err) {
+      gateBusy(false);
+      gateError(authErrorText(err));
+      const code = String((err && err.code) || "");
+      if (/password|credential/.test(code)) gate.password.select();
+      else gate.email.select();
+      gateFail();
+      return;
+    }
+    showAccount(user);
+    setGateStatus("로그인했습니다. 비서실로 입장하는 중…");
+    try {
+      await enterOffice(name, gate.role.value);
+    } catch (err) {
+      gateError("입장하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.");
+    } finally {
+      gateBusy(false);
+    }
+    return;
+  }
+
+  /* 2) 이미 로그인된 세션 — 표시 이름만 확인하고 입장 */
+  saveProfile(name);
   gateBusy(true);
   try {
-    const snap = await get(ref(db, `${OFFICE}/meta/pinHash`));
-    const stored = snap.val() ? String(snap.val()) : "";
-    const hashed = await hashPin(pin);
-
-    if (!stored) {
-      /* 아직 PIN이 없는 오피스 — 지금 입력한 PIN으로 첫 설정 */
-      if (gateMode !== "setup") {
-        setGateMode("setup");
-        gateError("아직 정해진 PIN이 없습니다. 새 PIN을 정해 주세요.");
-        return;
-      }
-      await update(ref(db, `${OFFICE}/meta`), {
-        pinHash: hashed, pin: null, pinUpdatedAt: Date.now(), updatedAt: Date.now()
-      });
-      setGateMode("join");
-      await enterOffice(name);
-      return;
-    }
-
-    if (gateMode === "setup") {
-      setGateMode("join");
-      gateError("다른 참여자가 먼저 PIN을 정했습니다. 그 PIN으로 입장해 주세요.");
-      return;
-    }
-    if (hashed !== stored) {
-      gateFail("PIN이 맞지 않습니다. 비서실에서 안내받은 PIN을 확인해 주세요.");
-      return;
-    }
-    await enterOffice(name);
+    await enterOffice(name, gate.role.value);
   } catch (err) {
-    gateError("입장 처리 중 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.");
+    gateError("입장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
   } finally {
     gateBusy(false);
   }
 }
 
-$("#gate-form").addEventListener("submit", tryJoin);
-gate.name.addEventListener("change", saveProfile);
+$("#gate-form").addEventListener("submit", tryGate);
+gate.name.addEventListener("change", () => saveProfile());
+gate.role.addEventListener("change", () => saveProfile());
+gate.switchBtn.addEventListener("click", async () => {
+  gateError("");
+  if (state.me) {
+    try { await remove(ref(db, `${OFFICE}/presence/${state.me.id}`)); } catch (e) {}
+    state.me = null;
+  }
+  sessionStorage.removeItem("pickle-office-cid");
+  sessionStorage.removeItem("pickle-office-me");
+  try { await signOut(auth); } catch (e) {}
+  setGateStatus("다른 계정으로 로그인할 수 있습니다.");
+});
+
+onAuthStateChanged(auth, (user) => {
+  showAccount(user);
+  if (!user) {
+    setGateStatus("로그인 후 입장할 수 있습니다.");
+    return;
+  }
+  const p = loadProfile();
+  setGateStatus("로그인됨 · 표시 이름을 확인하고 입장하세요.");
+  if (state.me || entering) return;
+  if (p && p.name) {
+    /* 새로고침·재방문 — 저장된 표시 이름으로 바로 입장 */
+    gate.name.value = p.name;
+    if (p.role) gate.role.value = p.role;
+    setGateStatus("로그인 세션을 확인했습니다. 입장하는 중…");
+    enterOffice(p.name, p.role || gate.role.value).catch(() => {
+      setGateStatus("입장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    });
+  }
+});
 
 function clientId() {
   let id = sessionStorage.getItem("pickle-office-cid");
@@ -471,36 +498,57 @@ function clientId() {
   return id;
 }
 
-async function enterOffice(name) {
-  saveProfile();
-  const id = clientId();
-  const saved = JSON.parse(sessionStorage.getItem("pickle-office-me") || "null");
-  const me = {
-    id,
-    name,
-    initial: gate.initial,
-    color: gate.color,
-    status: (saved && saved.status) || "idle",
-    message: (saved && typeof saved.message === "string") ? saved.message : "",
-    zone: (saved && ZONES[saved.zone]) ? saved.zone : "seats"
-  };
-  state.me = me;
-  sessionStorage.setItem("pickle-office-me", JSON.stringify(me));
+async function enterOffice(name, role) {
+  if (state.me) return;
+  entering = true;
+  try {
+    saveProfile(name);
+    const id = clientId();
+    const saved = JSON.parse(sessionStorage.getItem("pickle-office-me") || "null");
+    const me = {
+      id,
+      name,
+      initial: gate.initial,
+      color: gate.color,
+      role: safeRole(role || (saved && saved.role) || gate.role.value),
+      status: (saved && saved.status) || "idle",
+      message: (saved && typeof saved.message === "string") ? saved.message : "",
+      zone: (saved && ZONES[saved.zone]) ? saved.zone : "seats"
+    };
+    state.me = me;
+    sessionStorage.setItem("pickle-office-me", JSON.stringify(me));
 
-  const presRef = ref(db, `${OFFICE}/presence/${id}`);
-  await set(presRef, {
-    name, initial: me.initial, color: me.color, status: me.status,
-    message: me.message, zone: me.zone, joinedAt: Date.now(), lastSeen: Date.now()
-  });
-  onDisconnect(presRef).remove();
-  window.addEventListener("pagehide", () => { try { remove(presRef); } catch (e) {} });
+    const presRef = ref(db, `${OFFICE}/presence/${id}`);
+    await set(presRef, {
+      name, initial: me.initial, color: me.color, role: me.role, status: me.status,
+      message: me.message, zone: me.zone, uid: (authUser && authUser.uid) || null,
+      joinedAt: Date.now(), lastSeen: Date.now()
+    });
+    onDisconnect(presRef).remove();
+    window.addEventListener("pagehide", () => { try { remove(presRef); } catch (e) {} });
 
-  $("#gate").hidden = true;
-  $("#app").hidden = false;
-  syncMeBar();
-  setView(state.view);
-  startHeartbeat();
-  toast(`${name} 님, 비서실에 입장했습니다.`);
+    $("#gate").hidden = true;
+    $("#app").hidden = false;
+    syncMeBar();
+    setView(state.view);
+    startHeartbeat();
+    subscribeOnce();
+    toast(`${name} 님, 비서실에 입장했습니다.`);
+  } catch (err) {
+    state.me = null;
+    sessionStorage.removeItem("pickle-office-me");
+    throw err;
+  } finally {
+    entering = false;
+  }
+}
+
+/* 실시간 구독은 로그인 후에만 시작합니다(규칙 auth != null). */
+let subscribed = false;
+function subscribeOnce() {
+  if (subscribed) return;
+  subscribed = true;
+  subscribeAll();
 }
 
 /* ---------------- 실시간 구독 ---------------- */
@@ -612,6 +660,7 @@ function syncMeBar() {
   const st = statusOf(cur.status);
   $("#me-name").textContent = me.name;
   $("#me-status").textContent = st.label + (cur.message ? " · " + cur.message : "");
+  $("#me-btn").title = `내 상태 변경 · ${roleLabel(me.role)}`;
   const av = $("#me-avatar");
   av.textContent = me.initial;
   av.style.background = me.color;
@@ -776,6 +825,7 @@ function openPerson(p) {
     ]),
     el("div", { class: "detail-message", text: (p.message && String(p.message).trim()) || "상태 메시지가 없습니다." }),
     el("div", { class: "kv" }, [
+      el("div", { class: "kv-row" }, [el("span", { class: "k", text: "역할" }), el("span", { class: "v", text: roleLabel(p.role) })]),
       el("div", { class: "kv-row" }, [el("span", { class: "k", text: "위치" }), el("span", { class: "v", text: ZONES[p.zone] ? ZONES[p.zone].name : "좌석 구역" })]),
       el("div", { class: "kv-row" }, [el("span", { class: "k", text: "입장" }), el("span", { class: "v", text: p.joinedAt ? `${dateStr(p.joinedAt)} ${timeStr(p.joinedAt)}` : "—" })]),
       el("div", { class: "kv-row" }, [el("span", { class: "k", text: "최근 활동" }), el("span", { class: "v", text: p.lastSeen ? timeStr(p.lastSeen) : "—" })])
@@ -793,7 +843,7 @@ function moveTo(zone) {
   if (!ZONES[zone]) zone = "seats";
   const cur = myPresence() || state.me;
   update(ref(db, `${OFFICE}/presence/${state.me.id}`), {
-    name: state.me.name, initial: state.me.initial, color: state.me.color,
+    name: state.me.name, initial: state.me.initial, color: state.me.color, role: state.me.role,
     status: cur.status || "idle", message: cur.message || "", zone, lastSeen: Date.now()
   })
     .then(() => {
@@ -844,58 +894,18 @@ function openStatusModal() {
   });
 }
 
-function openPinModal() {
-  const curInput = el("input", { type: "password", inputmode: "numeric", maxlength: "8", placeholder: "현재 PIN", autocomplete: "off" });
-  const newInput = el("input", { type: "password", inputmode: "numeric", maxlength: "8", placeholder: "새 PIN (4자리 이상)", autocomplete: "new-password" });
-  const err = el("p", { class: "form-error", hidden: true });
-  const fail = (msg) => { err.textContent = msg; err.hidden = false; };
-
-  const changePin = async (close) => {
-    const cur = curInput.value.trim();
-    const next = newInput.value.trim();
-    if (!next || next.length < PIN_MIN_LEN) { fail(`새 PIN은 ${PIN_MIN_LEN}자리 이상으로 정해 주세요.`); return; }
-    if (!hasWebCrypto()) { fail("이 브라우저에서는 보안 PIN 저장을 쓸 수 없습니다."); return; }
-    try {
-      const snap = await get(ref(db, `${OFFICE}/meta`));
-      const meta = snap.val() || {};
-      if (meta.pinHash) {
-        if ((await hashPin(cur)) !== String(meta.pinHash)) { fail("현재 PIN이 맞지 않습니다."); return; }
-      } else if (meta.pin) {
-        if (cur !== String(meta.pin)) { fail("현재 PIN이 맞지 않습니다."); return; }
-      }
-      const pinHash = await hashPin(next);
-      await update(ref(db, `${OFFICE}/meta`), {
-        pinHash, pin: null, pinUpdatedAt: Date.now(),
-        updatedAt: Date.now(), updatedBy: state.me.name
-      });
-      toast("입장 PIN을 변경했습니다.");
-      close();
-    } catch (e) {
-      fail("PIN을 변경하지 못했습니다.");
-    }
-  };
-
-  openModal({
-    title: "입장 PIN 변경",
-    body: [
-      el("p", { class: "form-hint", text: "비서실에 함께 쓰는 PIN입니다. 바꾸면 이후 입장하는 피클은 새 PIN이 필요합니다. PIN은 SHA-256 해시로만 저장되어 화면·DB에 원문이 남지 않습니다." }),
-      field("현재 PIN", curInput),
-      field("새 PIN", newInput),
-      err
-    ],
-    actions: [
-      { label: "취소", kind: "ghost" },
-      { label: "변경", kind: "primary", onClick: (close) => { changePin(close); return false; } }
-    ]
-  });
-}
-
 async function leaveOffice() {
-  const ok = await confirmDialog("비서실 나가기", "접속 목록에서 사라지고 입장 화면으로 돌아갑니다.", "나가기");
+  const ok = await confirmDialog(
+    "비서실 나가기",
+    "접속 목록에서 사라지고 로그아웃됩니다. 다시 들어오려면 이메일·비밀번호로 로그인해야 합니다.",
+    "로그아웃"
+  );
   if (!ok) return;
-  try { await remove(ref(db, `${OFFICE}/presence/${state.me.id}`)); } catch (e) {}
+  try { if (state.me) await remove(ref(db, `${OFFICE}/presence/${state.me.id}`)); } catch (e) {}
   sessionStorage.removeItem("pickle-office-cid");
   sessionStorage.removeItem("pickle-office-me");
+  state.me = null;
+  try { await signOut(auth); } catch (e) {}
   location.reload();
 }
 
@@ -1409,7 +1419,6 @@ $("#theme-btn").addEventListener("click", () => {
   applyTheme(next);
 });
 $("#me-btn").addEventListener("click", openStatusModal);
-$("#pin-btn").addEventListener("click", openPinModal);
 $("#leave-btn").addEventListener("click", leaveOffice);
 
 $$(".tab").forEach((tab) => tab.addEventListener("click", () => setView(tab.dataset.view)));
@@ -1434,30 +1443,17 @@ window.addEventListener("beforeunload", () => {
 });
 
 /* ---------------- 부팅 ---------------- */
+/* 로그인 전에는 DB를 읽지 않습니다(규칙 auth != null). subscribeAll()은 입장 직후 한 번만 시작합니다. */
 renderAiMembers();
-subscribeAll();
-ensureOffice();
-
-/* 이미 입장한 탭이면 바로 이어서 */
-(function resume() {
-  const saved = JSON.parse(sessionStorage.getItem("pickle-office-me") || "null");
-  const cid = sessionStorage.getItem("pickle-office-cid");
-  if (!saved || !cid || !saved.name) return;
-  state.me = { ...saved, id: cid };
-  gate.initial = saved.initial;
-  gate.color = saved.color;
-  $("#gate").hidden = true;
-  $("#app").hidden = false;
-  syncMeBar();
-  setView(state.view);
-  startHeartbeat();
-  const presRef = ref(db, `${OFFICE}/presence/${cid}`);
-  set(presRef, {
-    name: saved.name, initial: saved.initial, color: saved.color,
-    status: saved.status || "idle", message: saved.message || "",
-    zone: saved.zone || "seats", joinedAt: Date.now(), lastSeen: Date.now()
-  }).then(() => onDisconnect(presRef).remove()).catch(() => {});
-})();
+setGateStatus("로그인 정보를 확인하는 중…");
+gate.submit.disabled = false;
 
 /* 테스트/디버그용 표면 (개인정보·비밀 없음) */
-window.__office = { state, setView, gateMode: () => gateMode, hashPin };
+window.__office = {
+  state,
+  setView,
+  roleLabel,
+  authErrorText,
+  signedIn: () => !!authUser,
+  entered: () => !!state.me
+};
